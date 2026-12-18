@@ -13,17 +13,18 @@
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
 %%==============================================================================
-
-%%%-------------------------------------------------------------------
-%%% @doc
-%%%   A few checksum algorithms, CRC32-C and xxHash-32.
-%%% @end
-%%%
-%% @author Jan Henry Nystrom <JanHenryNystrom@gmail.com>
-%% @copyright (C) 2024-2026, Jan Henry Nystrom <JanHenryNystrom@gmail.com>
-%%%-------------------------------------------------------------------
 -module(jhn_hash).
--copyright('Jan Henry Nystrom <JanHenryNystrom@gmail.com>').
+-moduledoc #{author => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>",
+             copyright => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>"}.
+-moduledoc """
+A few checksum algorithms
+
+* CRC32-C checksum [rfc9260][1]
+* xxHash-32 checksum [xxHash][2]
+
+[1]: http://www.ietf.org/rfc/rfc9260.txt "Stream Control Transmission Protocol"
+[2]: http://github.com/Cyan4973/xxHash "xxHash - Extremely fast hash algorithm"
+""".
 
 %% Library functions.
 -export([crc32c/1,
@@ -113,32 +114,24 @@
 %% ===================================================================
 
 %%--------------------------------------------------------------------
-%% Function: crc32c(Data) -> Checksum
-%% @doc
-%%   Generate a CRC32-C checksum from iodata.
-%% @end
+-doc "Generates a CRC32-C checksum from iodata.".
 %%--------------------------------------------------------------------
--spec crc32c(iodata()) -> non_neg_integer().
+-spec crc32c(Data :: iodata()) -> Checksum :: non_neg_integer().
 %%--------------------------------------------------------------------
 crc32c(Data) -> crc32c(iolist_to_binary(Data), 16#FFFFFFFF).
 
 %%--------------------------------------------------------------------
-%% Function: xxh32(Data) -> Checksum
-%% @doc
-%%   Generate a xxH32 checksum from iodata with Seed 0.
-%% @end
+-doc #{equiv => xxH32(Data, Seed = 0)}.
 %%--------------------------------------------------------------------
--spec xxh32(iodata()) -> non_neg_integer().
+-spec xxh32(Data :: iodata()) -> Checksum :: non_neg_integer().
 %%--------------------------------------------------------------------
 xxh32(Data) -> xxh32(Data, 0).
 
 %%--------------------------------------------------------------------
-%% Function: xxh32(Data, Seed) -> Checksum
-%% @doc
-%%   Generate a xxH32 checksum from iodata using Seed.
-%% @end
+-doc "Generates a xxH32 checksum from iodata using Seed.".
 %%--------------------------------------------------------------------
--spec xxh32(iodata(), non_neg_integer()) -> non_neg_integer().
+-spec xxh32(Data :: iodata(), Seed :: non_neg_integer()) ->
+          Checksum :: non_neg_integer().
 %%--------------------------------------------------------------------
 xxh32(Data, Seed) -> xxh32_step1(iolist_to_binary(Data), Seed).
 

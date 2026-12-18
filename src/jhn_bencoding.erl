@@ -13,26 +13,19 @@
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
 %%==============================================================================
-
-%%%-------------------------------------------------------------------
-%%% @doc
-%%%  A Bencoding library based on:
-%%%    The BitTorrent specification
-%%%
-%%%  Bencoding is represented as follows:
-%%%
-%%%  Byte string : binary (octets)
-%%%  Integer     : integer
-%%%  List        : list
-%%%  Dictionary  : map
-%%%
-%%% @end
-%%%
-%% @author Jan Henry Nystrom <JanHenryNystrom@gmail.com>
-%% @copyright (C) 2018-2026, Jan Henry Nystrom <JanHenryNystrom@gmail.com>
-%%%-------------------------------------------------------------------
 -module(jhn_bencoding).
--copyright('Jan Henry Nystrom <JanHenryNystrom@gmail.com>').
+-moduledoc #{author => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>",
+             copyright => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>"}.
+-moduledoc """
+A Bencoding library
+
+Based on the The BitTorrent specification represented as follows
+
+    Byte string : binary() (octets)
+    Integer     : integer()
+    List        : list()
+    Dictionary  : map()
+""".
 
 %% Library functions
 -export([encode/1, encode/2,
@@ -56,27 +49,23 @@
 %% ===================================================================
 
 %%--------------------------------------------------------------------
-%% Function: encode(Term) -> Bencoding.
-%% @doc
-%%   Encodes the structured Erlang term as an iolist.
-%%   Equivalent of encode(Term, []) -> Bencoding.
-%% @end
+-doc #{equiv => encode(Term, Options = [])}.
 %%--------------------------------------------------------------------
--spec encode(bencoding()) -> iolist().
+-spec encode(Term :: bencoding()) -> Bencoding :: iolist().
 %%--------------------------------------------------------------------
 encode(Term) -> encode(Term, []).
 
 %%--------------------------------------------------------------------
-%% Function: encode(Term, Options) -> Bencoding
-%% @doc
-%%   Encodes the structured Erlang term as an iolist or binary.
-%%   Encode will give an exception if the erlang term is not well formed.
-%%   Options are:
-%%     binary -> a binary is returned
-%%     iolist -> an iolist is returned (default)
-%% @end
+-doc """
+Encodes the structured Erlang term as an iolist or binary.
+
+Options are:
+    binary -> a binary is returned
+    iolist -> an iolist is returned (default)
+""".
 %%--------------------------------------------------------------------
--spec encode(bencoding(), [opt()]) -> iolist() | binary().
+-spec encode(Term :: bencoding(), Options :: [opt()]) ->
+          Bencoding :: iolist() | binary().
 %%--------------------------------------------------------------------
 encode(Term, Opts) ->
     Encoded = do_encode(Term),
@@ -86,13 +75,9 @@ encode(Term, Opts) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: decode(Binary) -> Term.
-%% @doc
-%%   Decodes the iodata into a structured Erlang term.
-%%   Equivalent of decode(JSON, []) -> Term.
-%% @end
+-doc #{equiv => decode(Bencoding, Options = [])}.
 %%--------------------------------------------------------------------
--spec decode(binary()) -> bencoding().
+-spec decode(Bencoding :: binary()) -> Term :: bencoding().
 %%--------------------------------------------------------------------
 decode(Binary) -> decode(Binary, []).
 
@@ -104,8 +89,19 @@ decode(Binary) -> decode(Binary, []).
 %%     continue -> return the tuple of the decoded Bencoding and the
 %%                 remaining binary
 %% @end
+
+
 %%--------------------------------------------------------------------
--spec decode(binary(), [opt()]) -> bencoding() | {bencoding(), binary()}.
+-doc """
+Decodes the iodata into a structured Erlang term.
+
+Options are:
+    continue -> return the tuple of the decoded Bencoding and the
+                remaining binary
+""".
+%%--------------------------------------------------------------------
+-spec decode(Bencoding :: binary(), Options :: [opt()]) ->
+          Term :: bencoding() | {bencoding(), binary()}.
 %%--------------------------------------------------------------------
 decode(Binary, Opts) ->
     case (parse_opts(Opts, #opts{}))#opts.continue of
