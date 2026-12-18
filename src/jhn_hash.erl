@@ -121,7 +121,7 @@ A few checksum algorithms
 crc32c(Data) -> crc32c(iolist_to_binary(Data), 16#FFFFFFFF).
 
 %%--------------------------------------------------------------------
--doc #{equiv => xxH32(Data, Seed = 0)}.
+-doc #{equiv => xxh32(Data, Seed = 0)}.
 %%--------------------------------------------------------------------
 -spec xxh32(Data :: iodata()) -> Checksum :: non_neg_integer().
 %%--------------------------------------------------------------------
