@@ -1,9 +1,8 @@
 jhn_stdlib [(γ)][5]
 ==========
 
-A few thought experiments solidified as code: CBOR, HPACK, JSON, MessagePack,
-syslog, URI, IP addresses, Timestamp, UUID, TypeID, mocking, cacerts,
-media type determination, snappy compression, Base32, Base45, Base58, Base85
+A few thought experiments solidified as code: CBOR, HPACK, JSON, MessagePack, syslog,
+URI, IP addresses, Timestamp, UUID, TypeID, mocking, cacerts
 
   * [Introduction](#introduction)
   * [Behaviours](#behaviours)
@@ -51,15 +50,11 @@ Features/Modules
     * MessagePack -- encoding/decoding -- ```jhn_msgpack``` [MessagePack][12]/Erlang
     * Syslog -- encoding/decoding  -- ```jhn_syslog``` [rfc5424][13], [rfc5427][14], [rfc6012][29]
   * Standards
-    * Base32 -- encoding/decoding -- ```jhn_base``` [rfc4648][54], [Base32Wiki][55], [Crockford][56], [Clockwork][57], [Z-Base-32][58]
-    * Base45 -- encoding/decoding -- ```jhn_base``` [rfc9285][59]
-    * Base58 -- encoding/decoding -- ```jhn_base``` [Base58][61], [Flickr][62], [Ripple][63]
-    * Base85 -- encoding/decoding -- ```jhn_base``` [Ascii85Wiki][64], [ZeroMQ spec:32/Z85][60], [rfc1924][65]
     * IP Addresses -- encoding/decoding -- ```jhn_ip_addr``` [rfc4291][16], [rfc5952][17], [rfc4632][18]
-    * Timestamps -- generating/encoding/decoding -- ```jhn_timestamp``` [rfc3339][19], [rfc7231][21], [iso8601][53]
+    * Timestamps -- generating/encoding/decoding -- ```jhn_timestamp``` [rfc3339][19], [rfc7231][21]
     * TypeID --  generating/encoding/decoding -- ```jhn_typeid``` [TypeID][49]
     * URI -- encoding/decoding -- ```jhn_uri``` [rfc3986][15]
-    * UUID -- generating/encoding/decoding -- ```jhn_uuid``` [rfc9562][42], [rfc8141][45]
+    * UUID -- generating/encoding/decoding -- ```jhn_uuid``` [rfc9562][42][rfc8141][45]
   * Clients
     * HTTP -- client -- ```jhn_shttpc``` [rfc7230][20], [rfc7231][21], [rfc7538][22], [rfc5789][23], [rfc2818][24]
     * Syslog -- server/client -- ```jhn_syslog``` [rfc5425][25], [rfc5426][26], [rfc6587][27]
@@ -82,12 +77,9 @@ Features/Modules
        * CRC32-C checksum -- ```jhn_hash:crc32c/1``` [rfc9260][33]
        * xxHash-32 checksum -- ```jhn_hash:xxh32/1```, ```jhn_hash:xxh32/2``` [xxHash][34]
     * Consistent Hashing -- ```jhn_chash:jump/2``` [J. Lamping, Eric Veach][28]
-    * Compression
-       * sNaPpY -- ```jhn_snappy``` [snappy][52]
   * Utility
      * Mocking -- ```jhn_shadow```
      * CA-Certs -- ```jhn_cacerts```
-     * Media type determination -- ```jhn_magic``` [media-types][51]
 
 <a name='deprecated'/>
 
@@ -187,18 +179,3 @@ I know I really should.
   [48]: https://en.wikipedia.org/wiki/Damm_algorithm "Damm algorithm"
   [49]: https://github.com/jetify-com/typeid/tree/main/spec "TypeID Specification (Version 0.3.0)"
   [50]: http://www.ietf.org/rfc/rfc7541.txt "HPACK: Header Compression for HTTP/2"
-  [51]: https://www.iana.org/assignments/media-types/media-types.xhtml "Media Types"
-  [52]: https://github.com/google/snappy "snappy"
-  [53]: https://en.wikipedia.org/wiki/ISO_8601 "ISO 8601"
-  [54]: http://www.ietf.org/rfc/rfc4648.txt "The Base16, Base32, and Base64 Data Encodings"
-  [55]: https://en.wikipedia.org/wiki/Base32 "Base32"
-  [56]: https://datatracker.ietf.org/doc/draft-crockford-davis-base32-for-humans/ "Base32 for Humans"
-  [57]: https://github.com/szktty/go-clockwork-base32 "Clockwork Base32 for Go"
-  [58]: https://philzimmermann.com/docs/human-oriented-base-32-encoding.txt "human-oriented base-32 encoding"
-  [59]: http://www.ietf.org/rfc/rfc9285.txt "The Base45 Data Encoding"
-  [60]: https://rfc.zeromq.org/spec/32 "32/Z85"
-  [61]: https://datatracker.ietf.org/doc/html/draft-msporny-base58-03 "The Base58 Encoding Scheme"
-  [62]: https://www.flickr.com/groups/51035612836@N01/discuss/72157616713786392 "Base58 flickr alphabet"
-  [63]: https://xrpl.org/docs/references/protocol/data-types/base58-encodings "base58 Encodings"
-  [64]: https://en.wikipedia.org/wiki/Ascii85 "Ascii85"
-  [65]: http://www.ietf.org/rfc/rfc1924.txt "A Compact Representation of IPv6 Addresses"
