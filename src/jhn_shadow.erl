@@ -31,6 +31,10 @@
 %%%  functions any use of the atom of the module name is replaced with
 %%%  hidden_{original module name}.
 %%%
+%%%  A cover compiled module is cover compiled again when revealed and keeps
+%%%  the coverage collected before it was hidden. Calls to passthrough
+%%%  functions while hidden are not counted.
+%%%
 %%%
 %% @author Jan Henry Nystrom <JanHenryNystrom@gmail.com>
 %% @copyright (C) 2025-2026, Jan Henry Nystrom <JanHenryNystrom@gmail.com>
@@ -73,6 +77,7 @@
 -define(LOADED_MODULE, "jhn_shadow loaded module").
 -define(SHADOW_MODULE, "jhn_shadow shadow module").
 -define(HIDDEN_MODULE, "jhn_shadow hidden module").
+-define(COVER, jhn_shadow_cover).
 
 %% Types
 -type name() :: atom().
@@ -140,9 +145,11 @@ hide(Mod, CB, Funcs) ->
     Hid = hidden_name(Mod),
     case code:is_loaded(Hid) of
         false ->
-            Forms = gen(Mod, Hid, CB, exported(Mod), Funcs),
+            Cover = code:is_loaded(Mod) == {file, cover_compiled},
+            Forms = gen(Mod, Hid, CB, exported(Mod), Funcs, Cover),
             case compile:forms(Forms, [return_errors, binary]) of
                 {ok, _, Bin} ->
+                    ok = save_cover(Cover, Mod),
                     {module, _} = code:load_binary(Mod, ?SHADOW_MODULE, Bin),
                     {module, _} =
                         code:load_binary(Hid,?HIDDEN_MODULE,rename(Mod, Hid)),
@@ -166,8 +173,10 @@ reveal(Mod) ->
     case code:is_loaded(Mod) of
         {file, ?SHADOW_MODULE} ->
             Hidden = hidden_name(Mod),
+            Cover = lists:member({?COVER, [true]}, Mod:module_info(attributes)),
             {Mod, B, File} = code:get_object_code(Mod),
             {module, _} = code:load_binary(Mod, File, B),
+            ok = restore_cover(Cover, Mod),
             unload_mod(Hidden);
         {file, _} ->
             {error, not_hidden};
@@ -467,9 +476,10 @@ exported(Mod) ->
                {F, A} /= {module_info, 1},
                not erlang:is_builtin(Mod, F, A)].
 
-gen(Mod, Hidden, CB, Exported, Funcs) ->
+gen(Mod, Hidden, CB, Exported, Funcs, Cover) ->
     [{attribute, 0, module, Mod},
-     {attribute, 0, export, Exported} |
+     {attribute, 0, export, Exported},
+     {attribute, 0, ?COVER, Cover} |
      [hidden_function(CB, Mod, Name, Arity) || {Name, Arity} <- Funcs] ++
      [passthrough_f(Hidden, Name, Arity) || {Name, Arity} <- Exported -- Funcs]
     ].
@@ -542,6 +552,27 @@ add_atom(1, Atom, T) ->
             <<_:5, High:3, Low:8>> = <<Size:16>>,
             <<High:3, 0:1, 1:1, 0:3, Low:8, Atom:Size/binary, T/binary>>
     end.
+
+%%--------------------------------------------------------------------
+%% Cover
+%%--------------------------------------------------------------------
+
+save_cover(false, _) -> ok;
+save_cover(true, Mod) ->
+    File = cover_file(Mod),
+    ok = filelib:ensure_dir(File),
+    cover:export(File, Mod).
+
+restore_cover(false, _) -> ok;
+restore_cover(true, Mod) ->
+    File = cover_file(Mod),
+    {ok, Mod} = cover:compile_beam(Mod),
+    ok = cover:import(File),
+    file:delete(File).
+
+cover_file(Mod) ->
+    Name = lists:concat([Mod, ".", os:getpid(), ".coverdata"]),
+    filename:join(filename:basedir(user_cache, "jhn_shadow"), Name).
 
 %%--------------------------------------------------------------------
 %% Load Modules

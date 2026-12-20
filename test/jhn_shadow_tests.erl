@@ -169,6 +169,37 @@ hide_3_named_process_test_() ->
      ?_test(?assertError(function_clause, jhn_blist:all(a, b)))
     ]}.
 
+hide_3_cover_test_() ->
+    {setup,
+     fun() ->
+             Started = case cover:start() of
+                           {ok, _} -> true;
+                           {error, {already_started, _}} -> false
+                       end,
+             {ok, a_jhn_shadow} = cover:compile_beam(a_jhn_shadow),
+             original = a_jhn_shadow:value(),
+             original = a_jhn_shadow:value(),
+             ok = jhn_shadow:load_mod(dark, ["hide(M, F, A) -> {M, F, A}."]),
+             {Started, setup_logger()}
+     end,
+     fun({Started, Config}) ->
+             ok = jhn_shadow:unload_mod(dark),
+             case Started of
+                 true -> cover:stop();
+                 false -> ok
+             end,
+             cleanup_logger(Config)
+     end,
+    [?_test(?assertMatch(ok,
+                         jhn_shadow:hide(a_jhn_shadow, dark, [{value, 0}]))),
+     ?_test(?assertMatch({a_jhn_shadow, value, []}, a_jhn_shadow:value())),
+     ?_test(?assertMatch(ok, jhn_shadow:reveal(a_jhn_shadow))),
+     ?_test(?assertMatch({file, cover_compiled},
+                         code:is_loaded(a_jhn_shadow))),
+     ?_test(?assertMatch(original, a_jhn_shadow:value())),
+     ?_test(?assertMatch({_, 3}, calls(a_jhn_shadow, value, 0)))
+    ]}.
+
 %% ===================================================================
 %% Load/Unload module
 %% ===================================================================
@@ -405,3 +436,6 @@ cleanup_logger(DefaultConfig = #{module := Mod}) ->
     logger:remove_handler(default),
     logger:add_handler(default, Mod, DefaultConfig).
 
+calls(Mod, Name, Arity) ->
+    {ok, Calls} = cover:analyse(Mod, calls, function),
+    lists:keyfind({Mod, Name, Arity}, 1, Calls).
