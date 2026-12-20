@@ -27,8 +27,12 @@
 %%%  When the mocking is no longer required the module can be "revealed" and
 %%%  used normally. The original module is loaded.
 %%%
-%%%  To be noted is that in the mocked module for unmocked (passthrough)
-%%%  functions any use of the atom of the module name is replaced with
+%%%  The original module is kept loaded as hidden_{original module name} for
+%%%  the unmocked (passthrough) functions. If the module was compiled with
+%%%  debug_info the hidden module is compiled from it and only the module name
+%%%  is changed, so ?MODULE in a passthrough function still is the mocked
+%%%  module. To be noted is that without debug_info any use of the atom of the
+%%%  module name in passthrough functions is replaced with
 %%%  hidden_{original module name}.
 %%%
 %%%
@@ -145,7 +149,7 @@ hide(Mod, CB, Funcs) ->
                 {ok, _, Bin} ->
                     {module, _} = code:load_binary(Mod, ?SHADOW_MODULE, Bin),
                     {module, _} =
-                        code:load_binary(Hid,?HIDDEN_MODULE,rename(Mod, Hid)),
+                        code:load_binary(Hid, ?HIDDEN_MODULE, hidden(Mod, Hid)),
                     ok;
                 Error ->
                     Error
@@ -511,6 +515,34 @@ string(S) -> {string, 0, S}.
 args(Arity) -> [{var, 0, arg(N)} || N <- lists:seq(1, Arity)].
 
 arg(N) -> binary_to_atom(<<"A", (integer_to_binary(N))/binary>>).
+
+hidden(Mod, Hidden) ->
+    case recompile(Mod, Hidden) of
+        {ok, Bin} -> Bin;
+        error -> rename(Mod, Hidden)
+    end.
+
+recompile(Mod, Hidden) ->
+    {Mod, B, _} = code:get_object_code(Mod),
+    case beam_lib:chunks(B, [debug_info]) of
+        {ok, {Mod, [{debug_info, {debug_info_v1, Backend, Data}}]}} ->
+            case Backend:debug_info(erlang_v1, Mod, Data, []) of
+                {ok, [{attribute, _, file, _} = File,
+                      {attribute, Line, module, Mod} | Forms]} ->
+                    Hid = [File,
+                           {attribute, Line, module, Hidden},
+                           {attribute, Line, export, exported(Mod)} |
+                           Forms],
+                    case compile:forms(Hid, [return_errors, binary]) of
+                        {ok, Hidden, Bin} -> {ok, Bin};
+                        _ -> error
+                    end;
+                _ ->
+                    error
+            end;
+        _ ->
+            error
+    end.
 
 rename(Mod, Name) when is_atom(Name) -> rename(Mod, atom_to_binary(Name));
 rename(Mod, Name) ->

@@ -97,6 +97,47 @@ hide_3_module_all_test_() ->
      ?_test(?assertMatch(ok, jhn_shadow:reveal(jhn_blist)))
     ]}.
 
+hide_3_module_name_test_() ->
+    {setup,
+     fun() ->
+             ok = jhn_shadow:load_mod(dark, ["hide(M, F, A) -> {M, F, A}."]),
+             setup_logger()
+     end,
+     fun(Config) ->
+             ok = jhn_shadow:unload_mod(dark),
+             cleanup_logger(Config)
+     end,
+    [?_test(?assertMatch(ok,
+                         jhn_shadow:hide(a_jhn_shadow, dark, [{value, 0}]))),
+     ?_test(?assertMatch(a_jhn_shadow, a_jhn_shadow:name())),
+     ?_test(?assertMatch({a_jhn_shadow, value, []}, a_jhn_shadow:value())),
+     ?_test(?assertMatch({a_jhn_shadow, value, []},
+                         a_jhn_shadow:self_call())),
+     ?_test(?assertMatch(ok, jhn_shadow:reveal(a_jhn_shadow))),
+     ?_test(?assertMatch(original, a_jhn_shadow:self_call()))
+    ]}.
+
+hide_3_no_debug_info_test_() ->
+    {setup,
+     fun() ->
+             ok = jhn_shadow:load_mod(dark, ["hide(M, F, A) -> {M, F, A}."]),
+             {no_debug_info(), setup_logger()}
+     end,
+     fun({Dir, Config}) ->
+             ok = jhn_shadow:unload_mod(dark),
+             true = code:del_path(Dir),
+             _ = code:purge(b_jhn_shadow),
+             true = code:delete(b_jhn_shadow),
+             ok = file:delete(filename:join(Dir, "b_jhn_shadow.beam")),
+             cleanup_logger(Config)
+     end,
+    [?_test(?assertMatch(ok,
+                         jhn_shadow:hide(b_jhn_shadow, dark, [{value, 0}]))),
+     ?_test(?assertMatch(hidden_b_jhn_shadow, b_jhn_shadow:name())),
+     ?_test(?assertMatch(ok, jhn_shadow:reveal(b_jhn_shadow))),
+     ?_test(?assertMatch(b_jhn_shadow, b_jhn_shadow:name()))
+    ]}.
+
 hide_3_process_test_() ->
     {setup,
      fun() ->
@@ -382,6 +423,25 @@ start_app_2_sup_func_test_() ->
 %% ===================================================================
 
 inform(X) -> tester ! X.
+
+no_debug_info() ->
+    Dir = filename:join(filename:basedir(user_cache, "jhn_shadow_tests"),
+                        "ebin"),
+    ok = filelib:ensure_path(Dir),
+    Source = ["-module(b_jhn_shadow).",
+              "-export([name/0, value/0]).",
+              "name() -> b_jhn_shadow.",
+              "value() -> original."],
+    Forms = [form(S) || S <- Source],
+    {ok, b_jhn_shadow, Bin} = compile:forms(Forms, [binary]),
+    ok = file:write_file(filename:join(Dir, "b_jhn_shadow.beam"), Bin),
+    true = code:add_patha(Dir),
+    Dir.
+
+form(S) ->
+    {ok, Tokens, _} = erl_scan:string(S),
+    {ok, Form} = erl_parse:parse_form(Tokens),
+    Form.
 
 wait() -> wait(10000).
 
