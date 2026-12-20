@@ -1,5 +1,5 @@
 %%==============================================================================
-%% Copyright 2026 Daniel Widgren <daniel@widgrensit.com>
+%% Copyright 2026 Daniel Widgren <daniel.widgren@gmail.com>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -19,11 +19,11 @@
 %%%   A utility module for the jhn_shadow_tests unit test module.
 %%% @end
 %%%
-%% @author Daniel Widgren <daniel@widgrensit.com>
-%% @copyright (C) 2026, Daniel Widgren <daniel@widgrensit.com>
+%% @author Daniel Widgren <daniel.widgren@gmail.com>
+%% @copyright (C) 2026, Daniel Widgren <daniel.widgren@gmail.com>
 %%%-------------------------------------------------------------------
 -module(a_jhn_shadow).
--copyright('Daniel Widgren <daniel@widgrensit.com>').
+-copyright('Daniel Widgren <daniel.widgren@gmail.com>').
 
 %% API
 -export([name/0, self_call/0, value/0]).
