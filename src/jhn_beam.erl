@@ -1,5 +1,5 @@
 %%==============================================================================
-%% Copyright 2025 Jan Henry Nystrom <JanHenryNystrom@gmail.com>
+%% Copyright 2025-2026 Jan Henry Nystrom <JanHenryNystrom@gmail.com>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -20,15 +20,16 @@
 %%%
 %%%
 %% @author Jan Henry Nystrom <JanHenryNystrom@gmail.com>
-%% @copyright (C) 2025, Jan Henry Nystrom <JanHenryNystrom@gmail.com>
+%% @copyright (C) 2025-2026, Jan Henry Nystrom <JanHenryNystrom@gmail.com>
 %%%-------------------------------------------------------------------
 -module(jhn_beam).
 
 %% Library functions
 -export([list/1,
          decode/1, decode/2, decode/3,
-         encode/2, encode/3, assemble/1, assemble/2,
-         select/3, add/3, update/3, patch/3
+         encode/1, encode/2,
+         select/3, add/3, update/3, patch/3,
+         rename/2
         ]).
 
 %% Includes
@@ -65,7 +66,7 @@
 -define(TAG_TYPE_TAGGED, 5).
 
 -define(ESSENTIAL,
-        [atoms, code, strings, imports, exports, funs, literals, meta]).
+        [atoms, code, strings, imports, exports, funs, literals, recs, meta]).
 
 -define(SLIM, ?ESSENTIAL ++ [attributes, type_info]).
 -define(ALL, ?ESSENTIAL ++
@@ -88,7 +89,7 @@
 
 -type shorthand() :: all | essential | slim.
 -type essential() :: atoms | code | strings | imports | exports | funs |
-                     literals | meta.
+                     literals | recs | meta.
 -type slim()      :: essential() | attributes | type_info.
 -type all()       :: slim() | locals | compile_info | abstract_code |
                      debug_info | docs | line.
@@ -96,6 +97,10 @@
                      line | type_info | meta.
 -type updatable() :: attributes | exports | code | compile_info | debug_info |
                      docs | meta.
+
+-type opt()            :: new | old | {atom_placement(), new | old}.
+
+-type atom_placement() :: code | literal | export | record.
 
 -opaque beam() ::
           #{tables := #tables{},
@@ -139,7 +144,9 @@
             docs =>
                 #{original := binary(), decoded => _, new => _},
             line =>
-                #{original := binary(), decoded => line(), new => line()}
+                #{original := binary(), decoded => line(), new => line()},
+            recs =>
+                #{original := binary()}
            }.
 
 -type atoms() :: [{pos_integer(), atom()}].
@@ -147,7 +154,7 @@
                   opcode_max          := pos_integer(),
                   number_of_labels    := pos_integer(),
                   number_of_functions := pos_integer(),
-                  code                := [beam_asm:asm_function()]}.
+                  functions           := [beam_asm:asm_function()]}.
 -type exports() :: [{atom(), arity(), label()}].
 -type imports() :: [{atom(), arity(), label()}].
 -type funs() :: [{atom(), arity(), label(),
@@ -176,7 +183,7 @@
 %%   
 %% @end
 %%--------------------------------------------------------------------
--spec list(beam() | binary() |module()) -> [all()] | {error, _}.
+-spec list(beam() | binary() | module()) -> [all()] | {error, _}.
 %%--------------------------------------------------------------------
 list(BEAM = #{}) -> maps:keys(BEAM) -- [chunks, tables];
 list(<<"FOR1", _:32, "BEAM", Cs/binary>>) -> list(Cs, []);
@@ -224,14 +231,14 @@ decode(Mod, Decode, Include) when is_atom(Mod) ->
         _-> {error, failed_to_read}
     end;
 decode(<<"FOR1", _:32, "BEAM", Cs/binary>>, Decode, Include) ->
-    Decode1 = lists:usort(shorthand(Decode)),
+    Decode1 = shorthand(Decode),
     AddLocals =
         lists:member(locals, Decode1) andalso not has_locals(Cs),
     Decode2 = case AddLocals of
                   true -> Decode1 ++ [code, exports, funs];
                   false -> Decode1
               end,
-    Decode3 = lists:usort(shorthand(Decode2)),
+    Decode3 = shorthand(Decode2),
     Include1 = shorthand(Include),
     Deps = lists:usort(lists:append([depends_on(C) || C <- Decode2])),
     All = lists:usort(Deps ++ Decode1 ++ Include1),
@@ -245,6 +252,9 @@ decode(<<"FOR1", _:32, "BEAM", Cs/binary>>, Decode, Include) ->
         false -> DC
     end.
 
+-spec encode(beam()) -> binary().
+encode(BEAM) -> encode(all, BEAM).
+
 %%--------------------------------------------------------------------
 %% Function: 
 %% @doc
@@ -253,42 +263,10 @@ decode(<<"FOR1", _:32, "BEAM", Cs/binary>>, Decode, Include) ->
 %%--------------------------------------------------------------------
 -spec encode([all()], beam()) -> beam().
 %%--------------------------------------------------------------------
-encode(_Chunks, _BEAM) -> <<>>.
-
-%%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec encode(module(), slim | all, beam()) -> binary().
-%%--------------------------------------------------------------------
-encode(Mod, Chunks, BEAM) ->
-    case list(BEAM) -- ?ESSENTIAL of
-        [] -> build_beam(Mod, Chunks, BEAM);
-        Missing -> {error, {missing, Missing}}
-    end.
-
-%%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec assemble(beam()) -> binary().
-%%--------------------------------------------------------------------
-assemble(BEAM) -> assemble(slim, BEAM).
-
-%%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec assemble(slim | all, beam()) -> binary().
-%%--------------------------------------------------------------------
-assemble(all, BEAM) -> assemble_beam(?ALL, BEAM);
-assemble(slim, BEAM) -> assemble_beam(?SLIM, BEAM).
+encode(Chunks, BEAM) ->
+    Present = list(BEAM),
+    Wanted = [C || C <- shorthand(Chunks), lists:member(C, Present)],
+    build_beam(Wanted, BEAM).
 
 %%--------------------------------------------------------------------
 %% Function: 
@@ -348,8 +326,20 @@ patch(Key, Value, BEAM) ->
     case {lists:member(Key, ?GENERATED), BEAM} of
         {true, #{Key := V}} -> {ok, BEAM#{Key => V#{new => Value}}};
         {false, _} -> {error, not_patchable};
-        _ -> {ok, BEAM#{Key => #{patch => Value}}}
+        _ -> {ok, BEAM#{Key => #{new => Value}}}
     end.
+
+%%--------------------------------------------------------------------
+-spec rename(atom(), beam()) -> beam().
+%%--------------------------------------------------------------------
+rename(New, BEAM) -> rename(New, BEAM, [new]).
+
+%%--------------------------------------------------------------------
+-spec rename(atom(), beam(), [opt()]) -> beam().
+%%--------------------------------------------------------------------
+rename(New, BEAM= #{atoms := Atoms = #{decoded := Decoded}}, [new]) ->
+    [{1, _} | T] = Decoded,
+    BEAM#{atoms =>  Atoms#{new => [{1, New} | T]}}.
 
 %% ===================================================================
 %% Internal functions
@@ -375,11 +365,15 @@ shorthand(Chunks) ->
         true -> ?ALL;
         false ->
             case lists:member(slim, Chunks) of
-                true -> (Chunks -- [slim, essential]) ++ ?SLIM;
+                true ->
+                    lists:usort((Chunks -- [slim, essential]) ++ ?SLIM);
                 false ->
                     case lists:member(essential, Chunks) of
-                        true -> lists:delete(essential, Chunks) ++ ?ESSENTIAL;
-                        false -> Chunks
+                        true ->
+                            lists:usort(lists:delete(essential, Chunks) ++
+                                            ?ESSENTIAL);
+                        false ->
+                            Chunks
                     end
             end
     end.
@@ -411,7 +405,9 @@ decode_chunk_name(<<"FunT">>) -> funs;
 decode_chunk_name(<<"Type">>) -> type_info;
 decode_chunk_name(<<"Dbgi">>) -> debug_info;
 decode_chunk_name(<<"Docs">>) -> docs;
-decode_chunk_name(<<"Meta">>) -> meta.
+decode_chunk_name(<<"Meta">>) -> meta;
+decode_chunk_name(<<"Recs">>) -> recs.
+
 
 decode_pre([], Chunks, Tables) -> {Chunks, Tables};
 decode_pre([atoms | T], B = #{atoms := O}, Tables) ->
@@ -423,6 +419,8 @@ decode_pre([literals | T], B = #{literals := O}, Tables) ->
     Tables1 =
         Tables#tables{literals = gb_trees:from_orddict(lists:keysort(1, D))},
     decode_pre(T, B#{literals => #{original => O, decoded => D}}, Tables1);
+decode_pre([literals | T], B, Tables) ->
+    decode_pre(T, B, Tables);
 decode_pre([type_info | T], B = #{type_info := O}, Tables) ->
     D = decode_chunk(type_info, O, Tables),
     Tables1 =
@@ -443,13 +441,14 @@ decode_chunks([{K, V} | T], Decode, Tables, Acc) ->
         end,
     decode_chunks(T, Decode, Tables, Acc1).
 
-decode_chunk(atoms, <<_:32, A/binary>>, _) -> decode_atoms(A, 1, []);
+decode_chunk(atoms, <<V:1, _:31, A/binary>>, _) -> decode_atoms(V, A);
 decode_chunk(funs, <<_:32, F/binary>>, Tables) -> decode_funs(F, Tables, []);
 decode_chunk(line, L, _) -> decode_line(L);
-decode_chunk(literals, <<_:32, L/binary>>, _) -> decode_literals(L);
+decode_chunk(literals, <<S:32, L/binary>>, _) -> decode_literals(S, L);
 decode_chunk(type_info, <<V:32, _:32, T/binary>>, _) -> decode_type_info(V, T);
 decode_chunk(strings, S, _) -> S;
 decode_chunk(code, C, Tables) -> decode_code(C, Tables);
+decode_chunk(recs, C, Tables) -> decode_recs(C, Tables);
 decode_chunk(Name, Content, Tables) ->
     case encoding(Name) of
         binary -> binary_to_term(Content);
@@ -480,42 +479,23 @@ decode_type_info(Table, N, Acc) ->
             decode_type_info(Table1, N + 1, [{N, Type} | Acc])
     end.
 
-%% -if(?OTP_RELEASE >= 28).
+decode_atoms(0, A) -> decode_atoms_0(A, 1, []);
+decode_atoms(1, A) ->  decode_atoms_1(A, 1, []).
 
-%% read_atom(<<Size:4, 0:1, _:3, T/binary>>) ->
-%%     <<Atom:Size/binary, T1/binary>> = T,
-%%     {Atom, T1};
-%% read_atom(<<High:3, 0:1, 1:1, _:3, Low:8, T/binary>>) ->
-%%     Size = (High bsl 8) bor Low,
-%%     <<Atom:Size/binary, T1/binary>> = T,
-%%     {Atom, T1}.
+decode_atoms_0(<<>>, _, Acc) -> lists:reverse(Acc);
+decode_atoms_0(<<Len, A:Len/binary, T/binary>>, N, Acc) ->
+    decode_atoms_0(T, N + 1, [{N, binary_to_atom(A, utf8)} | Acc]).
 
-%% write_atom(Atom, T) ->
-%%     case byte_size(Atom) of
-%%         Size when Size =< 15 ->
-%%             <<Size:4, 0:1, 0:3, Atom:Size/binary, T/binary>>;
-%%         Size when Size =< 2047 ->
-%%             <<_:5, High:3, Low:8>> = <<Size:16>>,
-%%             <<High:3, 0:1, 1:1, 0:3, Low:8, Atom:Size/binary, T/binary>>
-%%     end.
+decode_atoms_1(<<>>, _, Acc) -> lists:reverse(Acc);
+decode_atoms_1(<<Size:4, 0:1, _:3, T/binary>>, N, Acc) ->
+    <<A:Size/binary, T1/binary>> = T,
+    decode_atoms_1(T1, N + 1, [{N, binary_to_atom(A, utf8)} | Acc]);
+decode_atoms_1(<<High:3, 0:1, 1:1, _:3, Low:8, T/binary>>, N, Acc) ->
+    <<A:((High bsl 8) bor Low)/binary, T1/binary>> = T,
+    decode_atoms_1(T1, N + 1, [{N, binary_to_atom(A, utf8)} | Acc]).
 
-%% -else.
-
-%% read_atom(<<Size:8, T/binary>>) ->
-%%     <<Atom:Size/binary, T1/binary>> = T,
-%%     {Atom, T1}.
-
-%% write_atom(Atom, T) ->
-%%     Size = byte_size(Atom),
-%%     <<Size:8, Atom:Size/binary, T/binary>>.
-
-%% -endif.
-
-decode_atoms(<<>>, _, Acc) -> lists:reverse(Acc);
-decode_atoms(<<Len, A:Len/binary, T/binary>>, N, Acc) ->
-    decode_atoms(T, N + 1, [{N, binary_to_atom(A, utf8)} | Acc]).
-
-decode_literals(L) ->
+decode_literals(0, <<_:32, T/binary>>) -> decode_literals(T, 0, []);
+decode_literals(_, L) ->
     <<_:32, T/binary>> = zlib:uncompress(L),
     decode_literals(T, 0, []).
 
@@ -556,111 +536,27 @@ decode_line(T = <<_:5, _:1, ?TAG_A:2, _/binary>>, _, NumLines, C, Acc) ->
     {{_, Num}, T1} = decode_int(a, T),
     decode_line(T1, Num, NumLines, C, Acc).
 
+decode_recs(<<Version:32, NumItems:32, NumFields:32, Defs/binary>>, Tables) ->
+    #{version => Version,
+      num_items => NumItems,
+      num_fields => NumFields,
+      records => decode_code(Defs, Tables, [])
+     }.
+
 decode_code(<<SubSize:32, Info:SubSize/binary, Code/binary>>, Tables) ->
     <<InstrSet:32, OpcodeMax:32, NoLabels:32, NoFuns:32>> = Info,
     #{instruction_set => InstrSet,
       opcode_max => OpcodeMax,
       number_of_labels => NoLabels,
       number_of_functions => NoFuns,
-      code => gather_funs(decode_code(Code, Tables, []), [], [])
+      functions => gather_funs(decode_code(Code, Tables, []), [], [])
      }.
 
 decode_code(<<>>, _, Acc) -> lists:reverse(Acc);
 decode_code(<<H, T/binary>>, Tables, Acc) ->
     {Op, Arity} = beam_opcodes:opname(H),
-    {I, T2} =
-        case instr_type(Op) of
-            select -> decode_select(Op, T, Tables);
-            map -> decode_map(Op, Arity, T, Tables);
-            index -> decode_index(Op, T, Tables);
-            generic ->
-                {Args, T1} = decode_args(Arity, T, Tables),
-                {{Op, Args}, T1}
-        end,
-    decode_code(T2, Tables, [I | Acc]).
-
-instr_type(select_val) -> select;
-instr_type(select_tuple_arity) -> select;
-instr_type(put_map_assoc) -> map;
-instr_type(put_map_exact) -> map;
-instr_type(get_map_elements) -> map;
-instr_type(has_map_fields) -> map;
-instr_type(put_tuple2) -> index;
-instr_type(make_fun3) -> index;
-instr_type(init_yregs) -> index;
-instr_type(bs_create_bin) -> index;
-instr_type(bs_match) -> index;
-instr_type(update_record) -> index;
-instr_type(_) -> generic.
-
-decode_select(I, T, Tables) ->
-    {X, T1} = decode_arg(T, Tables),
-    {F, T2} = decode_arg(T1, Tables),
-    {Z, T3} = decode_arg(T2, Tables),
-    {U, T4} = decode_arg(T3, Tables),
-    {u, Len} = U,
-    {List, T5} = decode_args(Len, T4, Tables),
-    {{I, [X, F, {Z, U, List}]}, T5}.
-
-decode_map(I, Arity, T, Tables) ->
     {Args, T1} = decode_args(Arity, T, Tables),
-    [Z | Args1]  = lists:reverse(Args),
-    Args2 = lists:reverse(Args1),
-    {U, T2} = decode_arg(T1, Tables),
-    {u, Len} = U,
-    {List, T3} = decode_args(Len, T2, Tables),
-    {{I, Args2 ++ [{Z, U, List}]}, T3}.
-
-decode_index(put_tuple2, T, Tables) ->
-    {X, T1} = decode_arg(T, Tables),
-    {Z, T2} = decode_arg(T1, Tables),
-    {U, T3} = decode_arg(T2, Tables),
-    {u, Len} = U,
-    {List, T4} = decode_args(Len, T3, Tables),
-    {{put_tuple2, [X, {Z, U, List}]}, T4};
-decode_index(make_fun3, T, Tables) ->
-    {Fun, T1} = decode_arg(T, Tables),
-    {Dst, T2} = decode_arg(T1, Tables),
-    {Z, T3} = decode_arg(T2, Tables),
-    {U, T4} = decode_arg(T3, Tables),
-    {u, Len} = U,
-    {List, T5} = decode_args(Len, T4, Tables),
-    {{make_fun3, [Fun, Dst, {Z, U, List}]}, T5};
-decode_index(init_yregs, T, Tables) ->
-    {Z, T1} = decode_arg(T, Tables),
-    {U, T2} = decode_arg(T1, Tables),
-    {u, Len} = U,
-    {List, T3} = decode_args(Len, T2, Tables),
-    {{init_yregs, [{Z, U, List}]}, T3};
-decode_index(bs_create_bin, T, Tables) ->
-    {A1, T1} = decode_arg(T, Tables),
-    {A2, T2} = decode_arg(T1, Tables),
-    {A3, T3} = decode_arg(T2, Tables),
-    {A4, T4} = decode_arg(T3, Tables),
-    {A5, T5} = decode_arg(T4, Tables),
-    {Z, T6} = decode_arg(T5, Tables),
-    {U, T7} = decode_arg(T6, Tables),
-    {u, Len} = U,
-    {List, T8} = decode_args(Len, T7, Tables),
-    {{bs_create_bin, [{A1, A2, A3, A4, A5, Z, U, List}]}, T8};
-decode_index(bs_match, T, Tables) ->
-    {A1, T1} = decode_arg(T, Tables),
-    {A2, T2} = decode_arg(T1, Tables),
-    {Z, T3} = decode_arg(T2, Tables),
-    {U, T4} = decode_arg(T3, Tables),
-    {u, Len} = U,
-    {List, T5} = decode_args(Len, T4, Tables),
-    {{bs_match, [{A1, A2, Z, U, List}]}, T5};
-decode_index(update_record, T, Tables) ->
-    {Hint, T1} = decode_arg(T, Tables),
-    {Size, T2} = decode_arg(T1, Tables),
-    {Src, T3} = decode_arg(T2, Tables),
-    {Dst, T4} = decode_arg(T3, Tables),
-    {Z, T5} = decode_arg(T4, Tables),
-    {U, T6} = decode_arg(T5, Tables),
-    {u, Len} = U,
-    {List, T7} = decode_args(Len, T6, Tables),
-    {{update_record, [Hint, Size, Src, Dst, {{Z, U, List}}]}, T7}.
+    decode_code(T1, Tables, [{Op, Args} | Acc]).
 
 decode_args(N, T, Tables) -> decode_args(N, T, Tables, []).
 
@@ -678,7 +574,8 @@ decode_arg(T = <<_:5, ?TAG_Y:3, _/binary>>, _) -> decode_int(y, T);
 decode_arg(T = <<_:5, ?TAG_F:3, _/binary>>, _) -> decode_int(f, T);
 decode_arg(T = <<_:5, ?TAG_H:3, _/binary>>, _) -> decode_int(h, T);
 decode_arg(<<?TAG_FLOAT:4, 0:1, ?TAG_Z:3, T/binary>>, _) -> decode_float(T);
-decode_arg(<<?TAG_LIST:4, 0:1, ?TAG_Z:3, T/binary>>, _) -> {{z, 1}, T};
+decode_arg(<<?TAG_LIST:4, 0:1, ?TAG_Z:3, T/binary>>, Tables) ->
+    decode_list(T, Tables);
 decode_arg(<<?TAG_FR:4, 0:1, ?TAG_Z:3, T/binary>>, _) -> decode_fr(T);
 decode_arg(<<?TAG_ALLOC_LIST:4, 0:1, ?TAG_Z:3, T/binary>>, _) ->
     decode_alloc_list(T);
@@ -686,14 +583,14 @@ decode_arg(<<?TAG_LITERAL:4, 0:1, ?TAG_Z:3, T/binary>>, Tables) ->
     {{u, I}, T1} = decode_arg(T),
     case literal(I, Tables) of
         Float when is_float(Float) -> {{float, Float}, T1};
-        Literal -> {{literal, Literal}, T1}
+        Literal -> {{literal, I, Literal}, T1}
     end;
 decode_arg(<<?TAG_TYPE_TAGGED:4, 0:1, ?TAG_Z:3, T/binary>>, Tables) ->
     decode_tr(T, Tables);
 decode_arg(T = <<_:5, ?TAG_A:3, _/binary>>, Tables) ->
     case decode_int(a, T) of
         {{a, 0}, T1} -> {nil, T1};
-        {{a, Idx}, T1} -> {{atom, atom(Idx, Tables)}, T1}
+        {{a, Idx}, T1} -> {{atom, Idx, atom(Idx, Tables)}, T1}
     end.
 
 decode_int(Tag, <<N:4, 0:1, _:3, T/binary>>) -> {{Tag, N}, T};
@@ -722,6 +619,17 @@ decode_tr(T, Tables) ->
     {{u, I}, T2} = decode_arg(T1),
     {{tr, [Reg, type_info(I, Tables)]}, T2}.
 
+%% decode_list(T, _) -> {{z, 1}, T}.
+
+decode_list(T, Tables) ->
+    {{u, N}, T1} = decode_arg(T),
+    decode_list(N, T1, Tables, []).
+
+decode_list(0, T, _, Acc) -> {{list, lists:reverse(Acc)}, T};
+decode_list(N, T, Tables, Acc) ->
+    {Val, T1} = decode_arg(T, Tables),
+    decode_list(N - 1, T1, Tables, [Val | Acc]).
+
 decode_fr(T) ->
     {{u, Fr}, T1} = decode_arg(T),
     {{fr, Fr}, T1}.
@@ -730,7 +638,7 @@ decode_alloc_list(T) ->
     {{u, N}, T1} = decode_arg(T),
     decode_alloc_list(N, T1, []).
 
-decode_alloc_list(0, T, Acc) -> {{u, {alloc, lists:reverse(Acc)}}, T};
+decode_alloc_list(0, T, Acc) -> {{alloc, lists:reverse(Acc)}, T};
 decode_alloc_list(N, T, Acc) ->
     {{u, Type}, T1} = decode_arg(T),
     {{u, Val}, T2} = decode_arg(T1),
@@ -752,15 +660,16 @@ gather_funs([Func = {func_info, [_, F, A]},Label = {label,[E]} | T], Pre,Acc) ->
     gather_funs(T, {info, F, A, E}, [Label, Func | Pre], Acc).
 
 gather_funs(T = [{func_info, [_, _, _]} | _], Func, I, Acc) ->
-    {info, {atom, F}, {u, A}, {u, E}} = Func,
+    {info, {atom, _, F}, {u, A}, {u, E}} = Func,
     gather_funs(T, [], [{function, F, A, E, lists:reverse(I)} | Acc]);
 gather_funs([{int_code_end, _}], Func, I, Acc) ->
-    {info, {atom, F}, {u, A}, {u, E}} = Func,
+    {info, {atom, _, F}, {u, A}, {u, E}} = Func,
     lists:reverse([{function, F, A, E, lists:reverse(I)} | Acc]);
 gather_funs([H | T], Func, I, Acc) ->
     gather_funs(T, Func, [H | I], Acc).
 
 depends_on(code) -> [atoms, literals, type_info];
+depends_on(recs) -> [atoms, literals, type_info];
 depends_on(exports) -> [atoms];
 depends_on(imports) -> [atoms];
 depends_on(locals) -> [atoms];
@@ -800,30 +709,36 @@ member(F, A, [_ | T]) -> member(F, A, T).
 %% Encode
 %%--------------------------------------------------------------------
 
-build_beam(_Mod, _Chunks, _BEAM) ->
-    <<>>.
+build_beam(Chunks, BEAM) ->
+    BChunks =
+        iolist_to_binary(
+          [build_chunk(Name, maps:get(Name, BEAM)) || Name <- Chunks]),
+    <<"FOR1", (byte_size(BChunks) + 4):32, "BEAM", BChunks/binary>>.
 
-assemble_beam(_Chunks, _BEAM) -> <<>>.
+build_chunk(Name, #{new := New}) ->
+    CName = encode_chunk_name(Name),
+    Chunk = encode_chunk(Name, New),
+    Size = byte_size(Chunk),
+    <<CName/binary, Size:32, Chunk/binary, 0:(pad(Size))>>;
+build_chunk(Name, #{original := Orig}) ->
+    CName = encode_chunk_name(Name),
+    Size = byte_size(Orig),
+    <<CName/binary, Size:32, Orig/binary, 0:(pad(Size))>>.
 
-%% build_chunks(Chunks) -> [build_chunk(Name, Chunk) || Name := Chunk <- Chunks].
+pad(Size) ->
+    case Size rem 4 of
+        0 -> 0;
+        Rem -> (4 - Rem) * 8
+    end.
 
-%% build_chunk(Name, #{new := New}) ->
-%%     Chunk = encode_chunk(Name, New),
-%%     Size = byte_size(Chunk),
-%%     <<Name/binary, Size:32, Chunk/binary, 0:((Size rem 4) * 8)>>;
-%% build_chunk(Name, #{original := Orig}) ->
-%%     Size = byte_size(Orig),
-%%     <<Name/binary, Size:32, Orig/binary, 0:((Size rem 4) * 8)>>.
-
-%% encode_chunk(atoms, Atoms) ->
-%%     Table = << <<(byte_size(B)):32, B>> ||
-%%                 B <- [atom_to_binary(A) || {_, A} <- lists:sort(Atoms)] >>,
-%%     <<"AtU8", (length(Atoms)):32, Table/binary>>;
+encode_chunk(atoms, Atoms) ->
+    Table = << (encode_atom(A))  || {_, A} <- lists:sort(Atoms) >>,
+    <<(-length(Atoms)):32, Table/binary>>.
 %% encode_chunk(literals, Literals) ->
 %%     Table = << <<(byte_size(B)):32, B/binary>> ||
-%%                 B <- [binary_to_term(L) || {_, L} <- lists:sort(Literals)] >>,
+%%                 B <- [term_to_binary(L) || {_, L} <- lists:sort(Literals)] >>,
 %%     Bin = zlib:compress(Table),
-%%     <<"LitT", (byte_size(Bin)):32, Bin/binary>>;
+%%     <<"LitT", 0:32, Bin/binary>>;
 %% encode_chunk(strings, Strings) ->
 %%     <<"StrT", (byte_size(Strings)):32, Strings/binary>>;
 %% encode_chunk(Name, Chunk) ->
@@ -833,21 +748,31 @@ assemble_beam(_Chunks, _BEAM) -> <<>>.
 %%         other -> erlang:error({unknown_chunk, Name})
 %%     end.
 
+encode_atom(Atom) ->
+    Binary = atom_to_binary(Atom, utf8),
+    case byte_size(Binary) of
+        Size when Size =< 15 -> <<Size:4, 0:1, 0:3, Binary:Size/binary>>;
+        Size when Size =< 2047 ->
+            <<_:5, High:3, Low:8>> = <<Size:16>>,
+            <<High:3, 0:1, 1:1, 0:3, Low:8, Binary:Size/binary>>
+    end.
+
 %% encode_table(Name, _) -> encode_chunk_name(Name).
 
-%% encode_chunk_name(atoms) -> <<"AtU8">>;
-%% encode_chunk_name(exports) -> <<"ExpT">>;
-%% encode_chunk_name(imports) -> <<"ImpT">>;
-%% encode_chunk_name(code) -> <<"Code">>;
-%% encode_chunk_name(strings) -> <<"StrT">>;
-%% encode_chunk_name(attributes) -> <<"Attr">>;
-%% encode_chunk_name(compile_info) -> <<"CInf">>;
-%% encode_chunk_name(locals) -> <<"LocT">>;
-%% encode_chunk_name(literals) -> <<"LitT">>;
-%% encode_chunk_name(abstract_code) -> <<"Abst">>;
-%% encode_chunk_name(line) -> <<"Line">>;
-%% encode_chunk_name(funs) -> <<"FunT">>;
-%% encode_chunk_name(type_info) -> <<"Type">>;
-%% encode_chunk_name(debug_info) -> <<"Dbgi">>;
-%% encode_chunk_name(docs) -> <<"Docs">>;
-%% encode_chunk_name(meta) -> <<"Meta">>.
+encode_chunk_name(atoms) -> <<"AtU8">>;
+encode_chunk_name(exports) -> <<"ExpT">>;
+encode_chunk_name(imports) -> <<"ImpT">>;
+encode_chunk_name(code) -> <<"Code">>;
+encode_chunk_name(strings) -> <<"StrT">>;
+encode_chunk_name(attributes) -> <<"Attr">>;
+encode_chunk_name(compile_info) -> <<"CInf">>;
+encode_chunk_name(locals) -> <<"LocT">>;
+encode_chunk_name(literals) -> <<"LitT">>;
+encode_chunk_name(abstract_code) -> <<"Abst">>;
+encode_chunk_name(line) -> <<"Line">>;
+encode_chunk_name(funs) -> <<"FunT">>;
+encode_chunk_name(type_info) -> <<"Type">>;
+encode_chunk_name(debug_info) -> <<"Dbgi">>;
+encode_chunk_name(docs) -> <<"Docs">>;
+encode_chunk_name(meta) -> <<"Meta">>;
+encode_chunk_name(recs) -> <<"Recs">>.
