@@ -30,9 +30,9 @@
 -export([me/0, myself/0, i/0, a_module/0]).
 
 %% Records
--record #vid{class = ?MODULE}.
+-record #a_module{a_module = ?MODULE}.
 
--export_record([vid]).
+-export_record([a_module]).
 
 %%====================================================================
 %% API
@@ -42,9 +42,9 @@ me() -> #{me => ?MODULE}.
 
 myself() -> ?MODULE.
 
-i() -> #vid{}.
+i() -> #a_module{}.
 
-a_module() -> "a_module".
+a_module() -> #a_module{a_module = a_module}.
 
 %%====================================================================
 %% Internal functions

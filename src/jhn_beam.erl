@@ -337,9 +337,12 @@ rename(New, BEAM) -> rename(New, BEAM, [new]).
 %%--------------------------------------------------------------------
 -spec rename(atom(), beam(), [opt()]) -> beam().
 %%--------------------------------------------------------------------
-rename(New, BEAM= #{atoms := Atoms = #{decoded := Decoded}}, [new]) ->
-    [{1, _} | T] = Decoded,
-    BEAM#{atoms =>  Atoms#{new => [{1, New} | T]}}.
+rename(New, BEAM = #{atoms := Atoms, literals := Lits}, [new]) ->
+    #{decoded := [{1, Old} | T]} = Atoms,
+    #{decoded := Decoded} = Lits,
+    LNew = [{N, lit_swap_atom(Lit, New, Old)} || {N, Lit} <- Decoded],
+    BEAM#{atoms =>  Atoms#{new => [{1, New} | T]},
+          literals => Lits#{new => LNew}}.
 
 %% ===================================================================
 %% Internal functions
@@ -619,8 +622,6 @@ decode_tr(T, Tables) ->
     {{u, I}, T2} = decode_arg(T1),
     {{tr, [Reg, type_info(I, Tables)]}, T2}.
 
-%% decode_list(T, _) -> {{z, 1}, T}.
-
 decode_list(T, Tables) ->
     {{u, N}, T1} = decode_arg(T),
     decode_list(N, T1, Tables, []).
@@ -733,14 +734,13 @@ pad(Size) ->
 
 encode_chunk(atoms, Atoms) ->
     Table = << (encode_atom(A))  || {_, A} <- lists:sort(Atoms) >>,
-    <<(-length(Atoms)):32, Table/binary>>.
-%% encode_chunk(literals, Literals) ->
-%%     Table = << <<(byte_size(B)):32, B/binary>> ||
-%%                 B <- [term_to_binary(L) || {_, L} <- lists:sort(Literals)] >>,
-%%     Bin = zlib:compress(Table),
-%%     <<"LitT", 0:32, Bin/binary>>;
-%% encode_chunk(strings, Strings) ->
-%%     <<"StrT", (byte_size(Strings)):32, Strings/binary>>;
+    <<(-length(Atoms)):32, Table/binary>>;
+encode_chunk(literals, Literals) ->
+    Table = << <<(byte_size(B)):32, B/binary>> ||
+                B <- [term_to_binary(L) || {_, L} <- lists:sort(Literals)] >>,
+    <<0:32, (length(Literals)):32, Table/binary>>;
+encode_chunk(strings, Strings) ->
+    <<(byte_size(Strings)):32, Strings/binary>>.
 %% encode_chunk(Name, Chunk) ->
 %%     case encoding(Name) of
 %%         binary -> term_to_binary(Chunk);
@@ -776,3 +776,17 @@ encode_chunk_name(debug_info) -> <<"Dbgi">>;
 encode_chunk_name(docs) -> <<"Docs">>;
 encode_chunk_name(meta) -> <<"Meta">>;
 encode_chunk_name(recs) -> <<"Recs">>.
+
+%%--------------------------------------------------------------------
+%% Transform
+%%--------------------------------------------------------------------
+
+lit_swap_atom(Old, New, Old) -> New;
+lit_swap_atom(List = [_ | _], New, Old) ->
+    [lit_swap_atom(E, New, Old) || E <- List];
+lit_swap_atom(Tuple, New, Old) when is_tuple(Tuple) ->
+    lists:to_tuple(tuple_to_list(Tuple), New, Old);
+lit_swap_atom(M = #{}, New, Old) ->
+    #{lit_swap_atom(K, New, Old) => lit_swap_atom(V, New, Old) || K := V <- M};
+lit_swap_atom(T, _, _) -> T.
+

@@ -78,18 +78,25 @@ decode_1_list_1_test_() ->
 %% Rename module
 %%--------------------------------------------------------------------
 rename_2_test_() ->
-    BEAM = jhn_beam:decode(a_module, [atoms], [slim]),
+    BEAM = jhn_beam:decode(a_module, [atoms, literals], [slim]),
+    ?debugFmt("~n~nBlu: ~p~n~n",
+              [jhn_beam:decode(a_module, [atoms], [literals])]),
     BEAM1 = jhn_beam:rename(b_module, BEAM),
     Bin = jhn_beam:encode(BEAM1),
+    ?debugFmt("~n~nBla: ~p~n~n",
+              [jhn_beam:decode(Bin, [atoms], [literals])]),
     [{"Load",
       ?_test(?assertMatch({module, b_module},
                           code:load_binary(b_module, "New module", Bin)))},
-     {"b_module:me/0", ?_test(?assertMatch(#{me := a_module}, b_module:me()))},
+     {"b_module:me/0", ?_test(?assertMatch(#{me := b_module}, b_module:me()))},
      {"b_module:myself/0", ?_test(?assertMatch(b_module, b_module:myself()))},
      {"b_module:i/0",
-      ?_test(?assertMatch(#b_module:vid{class = b_module}, b_module:i()))},
+      ?_test(
+         ?assertMatch(#b_module:b_module{b_module = b_module}, b_module:i()))},
      {"b_module:b_module/0",
-      ?_test(?assertMatch("a_module", b_module:b_module()))}].
+      ?_test(?assertMatch(#b_module:b_module{b_module = b_module},
+                          b_module:b_module()))}
+    ].
 
 %% ===================================================================
 %% Internal functions.
