@@ -29,7 +29,7 @@
          decode/1, decode/2, decode/3,
          encode/1, encode/2,
          select/3, add/3, update/3, patch/3,
-         rename/2
+         rename/2, rename/3
         ]).
 
 %% Includes
@@ -46,8 +46,6 @@
 
 -define(UPDATABLE,
         [attributes, exports, code, compile_info, debug_info, docs, meta]).
-
-%% compile_info, attributes slim is in compiler_opts
 
 -define(TAG_U, ?tag_u).
 -define(TAG_I, ?tag_i).
@@ -337,12 +335,28 @@ rename(New, BEAM) -> rename(New, BEAM, [new]).
 %%--------------------------------------------------------------------
 -spec rename(atom(), beam(), [opt()]) -> beam().
 %%--------------------------------------------------------------------
-rename(New, BEAM = #{atoms := Atoms, literals := Lits}, [new]) ->
-    #{decoded := [{1, Old} | T]} = Atoms,
-    #{decoded := Decoded} = Lits,
-    LNew = [{N, lit_swap_atom(Lit, New, Old)} || {N, Lit} <- Decoded],
-    BEAM#{atoms =>  Atoms#{new => [{1, New} | T]},
-          literals => Lits#{new => LNew}}.
+rename(New, BEAM = #{atoms := Atoms, literals := Lits, tables := Ts}, [new]) ->
+    [{1, Old} | T] = newest(Atoms),
+    ANew = [{1, New} | T],
+    NewestLits = newest(Lits),
+    LNew = [{N, lit_swap_atom(Lit, New, Old)} || {N, Lit} <- NewestLits],
+    BEAM#{atoms => Atoms#{new => ANew},
+          literals => Lits#{new => LNew},
+          tables => Ts#tables{atoms = gb_trees:from_orddict(ANew),
+                              literals = gb_trees:from_orddict(LNew)}};
+rename(New, BEAM = #{atoms := Atoms, code := Code, recs := Recs}, [old]) ->
+    Ts = maps:get(tables, BEAM),
+    [{1, Old} | T] = newest(Atoms),
+    Rev = [{Max, _} | _] = lists:reverse(T),
+    Idx1 = Max + 1,
+    ANew = [{1, New} | lists:reverse([{Idx1, Old} | Rev])],
+    NewestCode = #{functions := Functions} = newest(Code),
+    Functions1 = code_swap_atom(Functions, 1, Idx1, Old),
+    NewestRecs = newest(Recs),
+    BEAM#{atoms => Atoms#{new => ANew},
+          code => Code#{new => NewestCode#{functions => Functions1}},
+          recs => Recs#{new => code_swap_atom(NewestRecs, 1, Idx1, Old)},
+          tables => Ts#tables{atoms = gb_trees:from_orddict(ANew)}}.
 
 %% ===================================================================
 %% Internal functions
@@ -620,7 +634,7 @@ decode_float(<<Float:64/float, T>>) -> {{float, Float}, T}.
 decode_tr(T, Tables) ->
     {Reg, T1} = decode_arg(T),
     {{u, I}, T2} = decode_arg(T1),
-    {{tr, [Reg, type_info(I, Tables)]}, T2}.
+    {{tr, [Reg, I, type_info(I, Tables)]}, T2}.
 
 decode_list(T, Tables) ->
     {{u, N}, T1} = decode_arg(T),
@@ -735,12 +749,27 @@ pad(Size) ->
 encode_chunk(atoms, Atoms) ->
     Table = << (encode_atom(A))  || {_, A} <- lists:sort(Atoms) >>,
     <<(-length(Atoms)):32, Table/binary>>;
+encode_chunk(code, Code) ->
+    #{instruction_set := InstrSet,
+      opcode_max := OpcodeMax,
+      number_of_labels := NoLabels,
+      number_of_functions := NoFuns,
+      functions := Functions
+     } = Code,
+    Info = <<InstrSet:32, OpcodeMax:32, NoLabels:32, NoFuns:32>>,
+    Functions1 = encode_functions(Functions),
+    <<(byte_size(Info)):32, Info/binary, Functions1/binary>>;
 encode_chunk(literals, Literals) ->
     Table = << <<(byte_size(B)):32, B/binary>> ||
                 B <- [term_to_binary(L) || {_, L} <- lists:sort(Literals)] >>,
     <<0:32, (length(Literals)):32, Table/binary>>;
 encode_chunk(strings, Strings) ->
-    <<(byte_size(Strings)):32, Strings/binary>>.
+    <<(byte_size(Strings)):32, Strings/binary>>;
+encode_chunk(recs, Recs) ->
+    #{version := V, num_items := NI, num_fields := NF, records := Defs} = Recs,
+    Defs1 = iolist_to_binary([encode_instr(Instr) || Instr <- Defs]),
+    <<V:32, NI:32, NF:32, Defs1/binary>>.
+
 %% encode_chunk(Name, Chunk) ->
 %%     case encoding(Name) of
 %%         binary -> term_to_binary(Chunk);
@@ -777,6 +806,99 @@ encode_chunk_name(docs) -> <<"Docs">>;
 encode_chunk_name(meta) -> <<"Meta">>;
 encode_chunk_name(recs) -> <<"Recs">>.
 
+encode_functions(Functions) ->
+    iolist_to_binary([[encode_function(Function) || Function <- Functions], 3]).
+%%  3 =  encode_instr({int_code_end, []}).
+
+encode_function({function, _, _, _, Instrs}) ->
+    [encode_instr(Instr) || Instr <- Instrs].
+
+encode_instr({OpName, Args}) ->
+    OpCode = beam_opcodes:opcode(OpName, length(Args)),
+    [OpCode, encode_args(Args, [])].
+
+encode_args([], Acc) -> lists:reverse(Acc);
+encode_args([H | T], Acc) -> encode_args(T, [encode_arg(H) | Acc]).
+
+%%
+%% Excluded for now: char, string, extfunc, field_flags
+%%
+encode_arg({u, U}) -> encode_tag(?tag_u, U);
+encode_arg({x, X}) -> encode_tag(?tag_x, X);
+encode_arg({y, Y}) -> encode_tag(?tag_y, Y);
+encode_arg({atom, Idx, _}) -> encode_tag(?tag_a, Idx);
+encode_arg({integer, N}) -> encode_tag(?tag_i, N);
+encode_arg(nil) -> encode_tag(?tag_a, 0);
+encode_arg({f, W}) -> encode_tag(?tag_f, W);
+encode_arg({float, Float}) -> <<Float:64/float>>;
+encode_arg({fr, Fr}) -> [encode_tag(?tag_z, 2),encode_tag(?tag_u, Fr)];
+encode_arg({alloc, List}) -> encode_alloc_list(List);
+encode_arg({list, List}) ->
+    [encode_tag(?tag_z, 1),
+     encode_tag(?tag_u, length(List)),
+     encode_list(List, [])];
+encode_arg({commands, List}) ->
+    Fun = fun(Tuple) ->
+                  [H | T] = tuple_to_list(Tuple),
+                  [{atom, H} | T]
+          end,
+    List1 = lists:append([Fun(Tuple) || Tuple <- List]),
+    encode_arg({list, List1});
+encode_arg({tr, Reg, I, _}) ->
+    [encode(?tag_z, 5), encode(Reg), encode(?tag_u, I)];
+encode_arg({literal, Idx, _}) ->
+    [encode_tag(?tag_z, 4),encode_tag(?tag_u, Idx)].
+
+encode_list([], Acc) -> lists:reverse(Acc);
+encode_list([H | T], Acc) -> encode_list(T, [encode_arg(H) | Acc]).
+
+encode_alloc_list(L) ->
+    [encode_tag(?tag_z, 3),
+     encode_tag(?tag_u, length(L)),
+     encode_alloc_list(L, [])].
+
+encode_alloc_list([], Acc) -> lists:reverse(Acc);
+encode_alloc_list([{words, Words} | T], Acc) ->
+    encode_alloc_list(T, [[encode_tag(?tag_u, 0),
+                           encode_tag(?tag_u, Words)] | Acc]);
+encode_alloc_list([{floats, Floats} | T], Acc) ->
+    encode_alloc_list(T, [[encode_tag(?tag_u, 1),
+                           encode_tag(?tag_u, Floats)] | Acc]);
+encode_alloc_list([{funs, Funs} | T], Acc) ->
+    encode_alloc_list(T, [[encode_tag(?tag_u, 2),
+                           encode_tag(?tag_u, Funs)] | Acc]).
+
+encode_tag(Tag, N) when N < 0 -> encode1(Tag, negative_to_bytes(N));
+encode_tag(Tag, N) when N < 16 -> (N bsl 4) bor Tag;
+encode_tag(Tag, N) when N < 16#800  ->
+    [((N bsr 3) band 2#11100000) bor Tag bor 2#00001000, N band 16#FF];
+encode_tag(Tag, N) ->
+    encode1(Tag, to_bytes(N)).
+
+encode1(Tag, Bytes) ->
+    case iolist_size(Bytes) of
+        Num when 2 =< Num, Num =< 8 ->
+            [((Num - 2) bsl 5) bor 2#00011000 bor Tag | Bytes];
+        Num when 8 < Num ->
+            [2#11111000 bor Tag, encode_tag(?tag_u, Num - 9) | Bytes]
+    end.
+
+to_bytes(N) ->
+    Bin = binary:encode_unsigned(N),
+    case Bin of
+        <<0:1, _/bits>> -> Bin;
+        <<1:1, _/bits>> -> [0, Bin]
+    end.
+
+negative_to_bytes(N) when N >= -16#8000 -> <<N:16>>;
+negative_to_bytes(N) ->
+    Bytes = byte_size(binary:encode_unsigned(-N)),
+    Bin = <<N:Bytes/unit:8>>,
+    case Bin of
+        <<0:1, _/bits>> -> [16#FF, Bin];
+        <<1:1, _/bits>> -> Bin
+    end.
+
 %%--------------------------------------------------------------------
 %% Transform
 %%--------------------------------------------------------------------
@@ -785,8 +907,21 @@ lit_swap_atom(Old, New, Old) -> New;
 lit_swap_atom(List = [_ | _], New, Old) ->
     [lit_swap_atom(E, New, Old) || E <- List];
 lit_swap_atom(Tuple, New, Old) when is_tuple(Tuple) ->
-    lists:to_tuple(tuple_to_list(Tuple), New, Old);
+    list_to_tuple(lit_swap_atom(tuple_to_list(Tuple), New, Old));
 lit_swap_atom(M = #{}, New, Old) ->
     #{lit_swap_atom(K, New, Old) => lit_swap_atom(V, New, Old) || K := V <- M};
 lit_swap_atom(T, _, _) -> T.
+
+newest(#{new := New}) -> New;
+newest(#{decoded := Decoded}) -> Decoded.
+
+code_swap_atom({atom, Idx, _}, Idx, Idx1, Atom1) -> {atom, Idx1, Atom1};
+code_swap_atom(List = [_ | _], Idx, Idx1, Atom1) ->
+    [code_swap_atom(E, Idx, Idx1, Atom1) || E <- List];
+code_swap_atom(Tuple, Idx, Idx1, Atom1) when is_tuple(Tuple) ->
+    list_to_tuple(code_swap_atom(tuple_to_list(Tuple), Idx, Idx1, Atom1));
+code_swap_atom(M = #{}, I, I1, A1) ->
+    #{code_swap_atom(K, I, I1, A1) => code_swap_atom(V, I, I1, A1) ||
+        K := V <- M};
+code_swap_atom(T, _, _, _) -> T.
 

@@ -27,7 +27,7 @@
              copyright => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>"}.
 
 %% API
--export([me/0, myself/0, i/0, a_module/0]).
+-export([me/0, myself/0, i/0, a_module/0, funny/1]).
 
 %% Records
 -record #a_module{a_module = ?MODULE}.
@@ -45,6 +45,12 @@ myself() -> ?MODULE.
 i() -> #a_module{}.
 
 a_module() -> #a_module{a_module = a_module}.
+
+funny(X) ->
+    Me = ?MODULE,
+    fun(Y) ->
+            {X, Y, Me}
+    end.
 
 %%====================================================================
 %% Internal functions
