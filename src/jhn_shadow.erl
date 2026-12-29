@@ -47,7 +47,7 @@
 
 %% Library functions
 -export([create/2, destroy/1,
-         hide/3, hide/4, reveal/1, peek/2, passthrough/3,
+         hide/3, reveal/1, peek/2, passthrough/3,
          load_mod/1, load_mod/2, unload_mod/1,
          load_app/2, unload_app/1, start_app/2, start_all_app/2, stop_app/1
         ]).
@@ -85,8 +85,6 @@
 -type fa()   :: {name(), arity()}.
 -type app()  :: atom().
 -type env()  :: [{atom(), _}].
-
--type hide_opt() :: new | old.
 
 -type module_opts() :: jhn_server:opts().
 
@@ -139,26 +137,11 @@ destroy(Shadow) -> jhn_server:cast(Shadow, stop).
 %%   
 %% @end
 %%--------------------------------------------------------------------
-
 -spec hide(module(), module() | pid() | {name, name()}, all | [fa()]) ->
           ok | {error, _} | {error, _, _}.
 %%--------------------------------------------------------------------
-hide(Mod, CB, Funcs) -> hide(Mod, CB, Funcs, [new]).
-
-%%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec hide(module(),
-           module() | pid() | {name, name()},
-           all | [fa()],
-           [hide_opt()]) ->
-          ok | {error, _} | {error, _, _}.
-%%--------------------------------------------------------------------
-hide(Mod, CB, all, Opts) -> hide(Mod, CB, exported(Mod), Opts);
-hide(Mod, CB, Funcs, Opts) ->
+hide(Mod, CB, all) -> hide(Mod, CB, exported(Mod));
+hide(Mod, CB, Funcs) ->
     Hid = hidden_name(Mod),
     case code:is_loaded(Hid) of
         false ->
@@ -168,8 +151,8 @@ hide(Mod, CB, Funcs, Opts) ->
                 {ok, _, Bin} ->
                     ok = save_cover(Cover, Mod),
                     {module, _} = code:load_binary(Mod, ?SHADOW_MODULE, Bin),
-                    Renamed = rename(Mod, Hid, Opts),
-                    {module, _} = code:load_binary(Hid,?HIDDEN_MODULE, Renamed),
+                    {module, _} =
+                        code:load_binary(Hid,?HIDDEN_MODULE,rename(Mod, Hid)),
                     ok;
                 Error ->
                     Error
@@ -539,9 +522,36 @@ args(Arity) -> [{var, 0, arg(N)} || N <- lists:seq(1, Arity)].
 
 arg(N) -> binary_to_atom(<<"A", (integer_to_binary(N))/binary>>).
 
-rename(Mod, Name, Opts) ->
-    BEAM = jhn_beam:decode(Mod, [atoms, literals, code, recs], [slim]),
-    jhn_beam:encode(jhn_beam:rename(Name, BEAM, Opts)).
+rename(Mod, Name) when is_atom(Name) -> rename(Mod, atom_to_binary(Name));
+rename(Mod, Name) ->
+    {Mod, B, _} = code:get_object_code(Mod),
+    {ok, Mod, Cs} = beam_lib:all_chunks(B),
+    {value, {_, <<L:1, No:31, T/binary>>}, Cs1} = lists:keytake(?ATOMS, 1, Cs),
+    AtomsChunk = <<L:1, No:31, (add_atom(L, Name, skip_atom(L, T)))/binary>>,
+    {ok, B1} = beam_lib:build_module([{?ATOMS, AtomsChunk} | Cs1]),
+    B1.
+
+skip_atom(0, <<Size:8, T/binary>>) ->
+    <<_:Size/binary, T1/binary>> = T,
+    T1;
+skip_atom(1, <<Size:4, 0:1, _:3, T/binary>>) ->
+    <<_:Size/binary, T1/binary>> = T,
+    T1;
+skip_atom(1, <<High:3, 0:1, 1:1, _:3, Low:8, T/binary>>) ->
+    <<_:((High bsl 8) bor Low)/binary, T1/binary>> = T,
+    T1.
+
+add_atom(0, Atom, T) ->
+    Size = byte_size(Atom),
+    <<Size:8, Atom:Size/binary, T/binary>>;
+add_atom(1, Atom, T) ->
+    case byte_size(Atom) of
+        Size when Size =< 15 ->
+            <<Size:4, 0:1, 0:3, Atom:Size/binary, T/binary>>;
+        Size when Size =< 2047 ->
+            <<_:5, High:3, Low:8>> = <<Size:16>>,
+            <<High:3, 0:1, 1:1, 0:3, Low:8, Atom:Size/binary, T/binary>>
+    end.
 
 %%--------------------------------------------------------------------
 %% Cover
