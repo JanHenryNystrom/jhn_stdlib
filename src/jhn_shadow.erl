@@ -16,38 +16,42 @@
 
 %%%-------------------------------------------------------------------
 %%% @doc
-%%%  A simple lightweight mocking library that allows the mocking of modules
-%%%  and applications and the simplified loading of modules used to mock.
-%%%
-%%%  A module can be mocked for some or all of its exported functions, stateless
-%%%  or with a state that can be inspected and interacted with to provide more
-%%%  intricate mocking behaviour. The mocked module must be compiled in the
-%%%  load path but no special flags or preparation of the module is needed.
-%%%
-%%%  When the mocking is no longer required the module can be "revealed" and
-%%%  used normally. The original module is loaded.
-%%%
-%%%  To be noted is that in the mocked module for unmocked (passthrough)
-%%%  functions any use of the atom of the module name is replaced with
-%%%  hidden_{original module name}.
-%%%
-%%%  A cover compiled module is cover compiled again when revealed and keeps
-%%%  the coverage collected before it was hidden. Calls to passthrough
-%%%  functions while hidden are not counted.
 %%%
 %%%
 %% @author Jan Henry Nystrom <JanHenryNystrom@gmail.com>
 %% @copyright (C) 2025-2026, Jan Henry Nystrom <JanHenryNystrom@gmail.com>
 %%%-------------------------------------------------------------------
 -module(jhn_shadow).
--copyright('Jan Henry Nystrom <JanHenryNystrom@gmail.com>').
+-moduledoc #{author => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>",
+             copyright => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>"}.
+-moduledoc """
+A simple lightweight mocking library that allows the mocking of modules
+and applications and the simplified loading of modules used to mock.
+
+A module can be mocked for some or all of its exported functions, stateless
+or with a state that can be inspected and interacted with to provide more
+intricate mocking behaviour. The mocked module must be compiled in the
+load path but no special flags or preparation of the module is needed.
+
+When the mocking is no longer required the module can be "revealed" and
+used normally. The original module is loaded.
+
+To be noted is that in the mocked module for unmocked (passthrough)
+functions any use of the atom of the module name is replaced with
+hidden_{original module name}.
+
+A cover compiled module is cover compiled again when revealed and keeps
+the coverage collected before it was hidden. Calls to passthrough
+functions while hidden are not counted.
+""".
 
 %% Silencing dialyzer warning
 -dialyzer({nowarn_function, hide/3}).
+-dialyzer({nowarn_function, hide/4}).
 
 %% Library functions
 -export([create/2, destroy/1,
-         hide/3, reveal/1, peek/2, passthrough/3,
+         hide/3, hide/4, reveal/1, peek/2, passthrough/3,
          load_mod/1, load_mod/2, unload_mod/1,
          load_app/2, unload_app/1, start_app/2, start_all_app/2, stop_app/1
         ]).
@@ -86,6 +90,8 @@
 -type app()  :: atom().
 -type env()  :: [{atom(), _}].
 
+-type hide_opt() :: new | old.
+
 -type module_opts() :: jhn_server:opts().
 
 -type application_opt() ::
@@ -111,37 +117,36 @@
 %% ===================================================================
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec create(module(),  module_opts()) -> {ok, pid()} | ignore | {error, _}.
+-spec create(Mod :: module(), Opts :: module_opts()) ->
+          {ok, pid()} | ignore | {error, _}.
 %%--------------------------------------------------------------------
 create(Mod, Opts) ->
     jhn_server:create(?MODULE, jhn_plist:replace(arg, {Mod, Opts}, Opts)).
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec destroy(shadow()) -> ok.
+-spec destroy(Shadow :: shadow()) -> ok.
 %%--------------------------------------------------------------------
 destroy(Shadow) -> jhn_server:cast(Shadow, stop).
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
+-doc #{equiv => hide(Mod, CallBack, Hidden, Opts = [new])}.
 %%--------------------------------------------------------------------
--spec hide(module(), module() | pid() | {name, name()}, all | [fa()]) ->
+-spec hide(Mod :: module(),
+           CallBack :: module() | pid() | {name, name()},
+           Funcs :: all | [fa()]) ->
           ok | {error, _} | {error, _, _}.
 %%--------------------------------------------------------------------
-hide(Mod, CB, all) -> hide(Mod, CB, exported(Mod));
-hide(Mod, CB, Funcs) ->
+hide(Mod, CB, Funcs) -> hide(Mod, CB, Funcs, [new]).
+
+%%--------------------------------------------------------------------
+-spec hide(Mod :: module(),
+           CallBack :: module() | pid() | {name, name()},
+           Hidden :: all | [fa()],
+           Opts :: [hide_opt()]) ->
+          ok | {error, _} | {error, _, _}.
+%%--------------------------------------------------------------------
+hide(Mod, CB, all, Opts) -> hide(Mod, CB, exported(Mod), Opts);
+hide(Mod, CB, Funcs, Opts) ->
     Hid = hidden_name(Mod),
     case code:is_loaded(Hid) of
         false ->
@@ -151,8 +156,8 @@ hide(Mod, CB, Funcs) ->
                 {ok, _, Bin} ->
                     ok = save_cover(Cover, Mod),
                     {module, _} = code:load_binary(Mod, ?SHADOW_MODULE, Bin),
-                    {module, _} =
-                        code:load_binary(Hid,?HIDDEN_MODULE,rename(Mod, Hid)),
+                    Renamed = rename(Mod, Hid, Opts),
+                    {module, _} = code:load_binary(Hid,?HIDDEN_MODULE, Renamed),
                     ok;
                 Error ->
                     Error
@@ -162,12 +167,7 @@ hide(Mod, CB, Funcs) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec reveal(module()) -> ok | {error, not_hidden}.
+-spec reveal(Mod :: module()) -> ok | {error, not_hidden}.
 %%--------------------------------------------------------------------
 reveal(Mod) ->
     case code:is_loaded(Mod) of
@@ -185,32 +185,17 @@ reveal(Mod) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec peek(shadow(), _) -> _.
+-spec peek(Shadow :: shadow(), Arg :: _) -> _.
 %%--------------------------------------------------------------------
 peek(Shadow, Arg) -> jhn_server:call(Shadow, {peek, Arg}) .
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec passthrough(module(), name(), args()) -> _.
+-spec passthrough(Mod :: module(), Name :: name(), Args :: args()) -> _.
 %%--------------------------------------------------------------------
 passthrough(Mod, Name, Args) -> apply(hidden_name(Mod), Name, Args).
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec load_mod(binary() | string()) -> ok | {error, _} | {error, _, _}.
+-spec load_mod(Mod :: binary() | string()) -> ok | {error, _} | {error, _, _}.
 %%--------------------------------------------------------------------
 load_mod(B) when is_binary(B) -> load_mod(binary_to_list(B));
 load_mod(S) ->
@@ -228,12 +213,7 @@ load_mod(S) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec load_mod(module(), [binary() | string()]) ->
+-spec load_mod(Mod :: module(), Funcs :: [binary() | string()]) ->
           ok | {error, _} | {error, _, _}.
 %%--------------------------------------------------------------------
 load_mod(Mod, Funs) ->
@@ -251,12 +231,7 @@ load_mod(Mod, Funs) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec unload_mod(module()) -> ok | {error, not_loaded | not_shadow}.
+-spec unload_mod(Mod :: module()) -> ok | {error, not_loaded | not_shadow}.
 %%--------------------------------------------------------------------
 unload_mod(Mod) ->
     Unload = fun() ->
@@ -272,12 +247,7 @@ unload_mod(Mod) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec load_app(app(), application_opts()) -> ok | {error, _}.
+-spec load_app(Name :: app(), Opts :: application_opts()) -> ok | {error, _}.
 %%--------------------------------------------------------------------
 load_app(Name, Opts) ->
     case parse_application_opts(Name, Opts) of
@@ -289,12 +259,8 @@ load_app(Name, Opts) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec unload_app(app()) -> ok | {error, not_loaded | not_shadow_application}.
+-spec unload_app(Name :: app()) ->
+          ok | {error, not_loaded | not_shadow_application}.
 %%--------------------------------------------------------------------
 unload_app(Name) ->
     case application:get_all_key(Name) of
@@ -316,12 +282,7 @@ unload_app(Name) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec start_app(app(), application_opts()) -> ok | {error, _}.
+-spec start_app(Name :: app(), Opts :: application_opts()) -> ok | {error, _}.
 %%--------------------------------------------------------------------
 start_app(Name, Opts) ->
     case load_app(Name, Opts) of
@@ -330,12 +291,8 @@ start_app(Name, Opts) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec start_all_app(app(), application_opts()) -> ok | {error, _}.
+-spec start_all_app(Name :: app(), Opts :: application_opts()) ->
+          ok | {error, _}.
 %%--------------------------------------------------------------------
 start_all_app(Name, Opts) ->
     case load_app(Name, Opts) of
@@ -354,12 +311,7 @@ start_all_app(Name, Opts) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: 
-%% @doc
-%%   
-%% @end
-%%--------------------------------------------------------------------
--spec stop_app(app()) -> ok | {error, _}.
+-spec stop_app(Name :: app()) -> ok | {error, _}.
 %%--------------------------------------------------------------------
 stop_app(Name) ->
     case lists:keymember(Name, 1, application:which_applications()) of
@@ -378,8 +330,7 @@ stop_app(Name) ->
 %%====================================================================
 
 %%--------------------------------------------------------------------
-%% Function: init({Module, Argument}) ->
-%% @private
+-doc false.
 %%--------------------------------------------------------------------
 -spec init({atom(), module_opts()}) -> jhn_server:init_return(#state{}).
 %%--------------------------------------------------------------------
@@ -397,8 +348,7 @@ init({Mod, Opts}) ->
     end.
 
 %%--------------------------------------------------------------------
-%% Function: request(Event, State) -> {}
-%% @private
+-doc false.
 %%--------------------------------------------------------------------
 -spec request(_, #state{}) -> jhn_server:return(#state{}).
 %%--------------------------------------------------------------------
@@ -430,8 +380,7 @@ request(Request, State) ->
     {ok, State}.
 
 %%--------------------------------------------------------------------
-%% Function: format_status(Opt, StatusData) -> Status.
-%% @private
+-doc false.
 %%--------------------------------------------------------------------
 -spec format_status(_, _) -> [{atom(), _}].
 %%--------------------------------------------------------------------
@@ -449,8 +398,7 @@ format_status(_, [_, State]) ->
 %%====================================================================
 
 %%--------------------------------------------------------------------
-%% Function: report_to_format(Report, FormatOpts) -> Format.
-%% @private
+-doc false.
 %%--------------------------------------------------------------------
 -spec report_to_format(logger:report(), logger:report_cb_config()) ->
           unicode:chardata().
@@ -522,36 +470,9 @@ args(Arity) -> [{var, 0, arg(N)} || N <- lists:seq(1, Arity)].
 
 arg(N) -> binary_to_atom(<<"A", (integer_to_binary(N))/binary>>).
 
-rename(Mod, Name) when is_atom(Name) -> rename(Mod, atom_to_binary(Name));
-rename(Mod, Name) ->
-    {Mod, B, _} = code:get_object_code(Mod),
-    {ok, Mod, Cs} = beam_lib:all_chunks(B),
-    {value, {_, <<L:1, No:31, T/binary>>}, Cs1} = lists:keytake(?ATOMS, 1, Cs),
-    AtomsChunk = <<L:1, No:31, (add_atom(L, Name, skip_atom(L, T)))/binary>>,
-    {ok, B1} = beam_lib:build_module([{?ATOMS, AtomsChunk} | Cs1]),
-    B1.
-
-skip_atom(0, <<Size:8, T/binary>>) ->
-    <<_:Size/binary, T1/binary>> = T,
-    T1;
-skip_atom(1, <<Size:4, 0:1, _:3, T/binary>>) ->
-    <<_:Size/binary, T1/binary>> = T,
-    T1;
-skip_atom(1, <<High:3, 0:1, 1:1, _:3, Low:8, T/binary>>) ->
-    <<_:((High bsl 8) bor Low)/binary, T1/binary>> = T,
-    T1.
-
-add_atom(0, Atom, T) ->
-    Size = byte_size(Atom),
-    <<Size:8, Atom:Size/binary, T/binary>>;
-add_atom(1, Atom, T) ->
-    case byte_size(Atom) of
-        Size when Size =< 15 ->
-            <<Size:4, 0:1, 0:3, Atom:Size/binary, T/binary>>;
-        Size when Size =< 2047 ->
-            <<_:5, High:3, Low:8>> = <<Size:16>>,
-            <<High:3, 0:1, 1:1, 0:3, Low:8, Atom:Size/binary, T/binary>>
-    end.
+rename(Mod, Name, Opts) ->
+    BEAM = jhn_beam:decode(Mod, [atoms, literals, code, recs], [slim]),
+    jhn_beam:encode(jhn_beam:rename(Name, BEAM, Opts)).
 
 %%--------------------------------------------------------------------
 %% Cover
