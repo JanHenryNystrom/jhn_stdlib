@@ -80,6 +80,7 @@ Features/Modules
   * Utility
      * Mocking -- ```jhn_shadow```
      * CA-Certs -- ```jhn_cacerts```
+     * Beam lib -- ```jhn_beam```
 
 <a name='deprecated'/>
 
