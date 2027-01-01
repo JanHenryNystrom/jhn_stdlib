@@ -164,7 +164,7 @@
                          {<<"/foo/0">>, [foo, 0]}
                         ]).
 
--define(IS_BADARG(X), ?assertMatch({'EXIT', _}, catch X)).
+-define(IS_BADARG(X), ?assertMatch(badarg, try X catch _:_ -> badarg end)).
 
 %% ===================================================================
 %% Tests.
