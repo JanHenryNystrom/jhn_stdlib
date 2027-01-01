@@ -13,14 +13,6 @@
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
 %%==============================================================================
-
-%%%-------------------------------------------------------------------
-%%% @doc
-%%%
-%%%
-%% @author Jan Henry Nystrom <JanHenryNystrom@gmail.com>
-%% @copyright (C) 2025-2026, Jan Henry Nystrom <JanHenryNystrom@gmail.com>
-%%%-------------------------------------------------------------------
 -module(jhn_shadow).
 -moduledoc #{author => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>",
              copyright => "Jan Henry Nystrom <JanHenryNystrom@gmail.com>"}.
