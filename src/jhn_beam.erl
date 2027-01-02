@@ -87,6 +87,8 @@ A beam handling lib ... more coming
 -record(list, {val :: [arg()]}).
 -record(tr, {reg :: arg(), idx :: integer(), type :: _}).
 -record(literal, {idx :: integer(), literal :: _}).
+-record(label, {val :: [#u{}]}).
+-record(line, {val :: integer()}).
 
 -record(words, {val :: integer()}).
 -record(floats, {val :: integer()}).
@@ -620,19 +622,20 @@ atom(I, #tables{atoms = Atoms}) -> gb_trees:get(I, Atoms).
 literal(I, #tables{literals = Literals}) -> gb_trees:get(I, Literals).
 type_info(I, #tables{type_info = TypeInfo}) -> gb_trees:get(I, TypeInfo).
 
-gather_funs([H = {label, _} | T], Pre, Acc) -> gather_funs(T, [H | Pre], Acc);
-gather_funs([H = {line, _} | T], Pre, Acc) -> gather_funs(T, [H | Pre], Acc);
-gather_funs([Func = {func_info, [_, F, A]},Label = {label,[E]} | T], Pre,Acc) ->
-    gather_funs(T, {info, F, A, E}, [Label, Func | Pre], Acc).
+gather_funs([H = #label{} | T], Pre, Acc) -> gather_funs(T, [H | Pre], Acc);
+gather_funs([H = #line{} | T], Pre, Acc) -> gather_funs(T, [H | Pre], Acc);
+gather_funs([Func = {func_info, [_, F, A]}, Label| T], Pre,Acc) ->
+    #label{val  = [L]} = Label,
+    gather_funs(T, {info, F, A, L}, [Label, Func | Pre], Acc).
 
 gather_funs(T = [{func_info, [_, _, _]} | _], Func, I, Acc) ->
-    {info, #atom{atom = F}, #u{val = A}, #u{val = E}} = Func,
-    Fun = #function{name = F, arity = A, label = E,
+    {info, #atom{atom = F}, #u{val = A}, #u{val = L}} = Func,
+    Fun = #function{name = F, arity = A, label = L,
                     instructions = lists:reverse(I)},
     gather_funs(T, [], [Fun | Acc]);
 gather_funs([{int_code_end, _}], Func, I, Acc) ->
-    {info, #atom{atom = F}, #u{val = A}, #u{val = E}} = Func,
-    Fun = #function{name = F, arity = A, label = E,
+    {info, #atom{atom = F}, #u{val = A}, #u{val = L}} = Func,
+    Fun = #function{name = F, arity = A, label = L,
                     instructions = lists:reverse(I)},
     lists:reverse([Fun | Acc]);
 gather_funs([H | T], Func, I, Acc) ->
@@ -667,7 +670,7 @@ find_locals([#function{name = F, arity = A} | T], Exp, Funs, Acc) ->
     case member(F, A, Exp) orelse member(F, A, Funs) of
         true -> find_locals(T, Exp, Funs, Acc);
         false ->
-            [{label, [#u{val = L}]} | T1] = T,
+            [#label{val = [#u{val = L}]} | T1] = T,
             find_locals(T1, Exp, Funs, [{F, A, L} | Acc])
     end.
 
