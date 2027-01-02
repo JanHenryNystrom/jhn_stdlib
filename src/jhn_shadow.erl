@@ -37,10 +37,6 @@ the coverage collected before it was hidden. Calls to passthrough
 functions while hidden are not counted.
 """.
 
-%% Silencing dialyzer warning
--dialyzer({nowarn_function, hide/3}).
--dialyzer({nowarn_function, hide/4}).
-
 %% Library functions
 -export([create/2, destroy/1,
          hide/3, hide/4, reveal/1, peek/2, passthrough/3,
@@ -67,13 +63,14 @@ functions while hidden are not counted.
 -optional_callbacks([hide/3, init/1, hide/4, peek/2]).
 
 %% Defines
--define(ATOMS, "AtU8").
-
 -define(APP_DESC, "Shadow app.").
 -define(LOADED_MODULE, "jhn_shadow loaded module").
 -define(SHADOW_MODULE, "jhn_shadow shadow module").
 -define(HIDDEN_MODULE, "jhn_shadow hidden module").
 -define(COVER, jhn_shadow_cover).
+
+%% Line number to silence dialyzer warnings since erl_anno:anno() opaque
+-define(LN, erl_anno:from_term(0)).
 
 %% Types
 -type name() :: atom().
@@ -417,9 +414,9 @@ exported(Mod) ->
                not erlang:is_builtin(Mod, F, A)].
 
 gen(Mod, Hidden, CB, Exported, Funcs, Cover) ->
-    [{attribute, 0, module, Mod},
-     {attribute, 0, export, Exported},
-     {attribute, 0, ?COVER, Cover} |
+    [{attribute, ?LN, module, Mod},
+     {attribute, ?LN, export, Exported},
+     {attribute, ?LN, ?COVER, Cover} |
      [hidden_function(CB, Mod, Name, Arity) || {Name, Arity} <- Funcs] ++
      [passthrough_f(Hidden, Name, Arity) || {Name, Arity} <- Exported -- Funcs]
     ].
@@ -427,38 +424,39 @@ gen(Mod, Hidden, CB, Exported, Funcs, Cover) ->
 hidden_function(CB, Mod, Name, Arity) when is_atom(CB) ->
     Args = args(Arity),
     HideArgs = [atom(Mod), atom(Name), list(Args)],
-    {function, 0, Name, Arity, [clause(Args, [call(CB, hide, HideArgs)])]};
+    {function, ?LN, Name, Arity, [clause(Args, [call(CB, hide, HideArgs)])]};
 hidden_function({name, Shadow}, Mod, Name, Arity) when is_atom(Shadow) ->
     Args = args(Arity),
     Tuple = tuple([atom(hide), atom(Mod), atom(Name), list(Args)]),
     Call = call(jhn_server, call, [atom(Shadow), Tuple]),
-    {function, 0, Name, Arity, [clause(Args, [Call])]};
+    {function, ?LN, Name, Arity, [clause(Args, [Call])]};
 hidden_function(Shadow, Mod, Name, Arity) when is_pid(Shadow) ->
     Args = args(Arity),
     To = call(list_to_pid, [string(pid_to_list(Shadow))]),
     Tuple = tuple([atom(hide), atom(Mod), atom(Name), list(Args)]),
     Call = call(jhn_server, call, [To, Tuple]),
-    {function, 0, Name, Arity, [clause(Args, [Call])]}.
+    {function, ?LN, Name, Arity, [clause(Args, [Call])]}.
 
 passthrough_f(Hidden, Name, Arity) ->
     Args = args(Arity),
-    {function, 0, Name, Arity, [clause(Args, [call(Hidden, Name, Args)])]}.
+    {function, ?LN, Name, Arity, [clause(Args, [call(Hidden, Name, Args)])]}.
 
-clause(Pattern, Body) -> {clause, 0, Pattern, [], Body}.
+clause(Pattern, Body) -> {clause, ?LN, Pattern, [], Body}.
 
-call(Name, Args) -> {call, 0, atom(Name), Args}.
-call(Mod, Name, Args) -> {call, 0, {remote, 0, atom(Mod), atom(Name)}, Args}.
+call(Name, Args) -> {call, ?LN, atom(Name), Args}.
+call(Mod, Name, Args) ->
+    {call, ?LN, {remote, ?LN, atom(Mod), atom(Name)}, Args}.
 
-atom(Atom) -> {atom, 0, Atom}.
+atom(Atom) -> {atom, ?LN, Atom}.
 
-tuple(Elts) -> {tuple, 0, Elts}.
+tuple(Elts) -> {tuple, ?LN, Elts}.
 
-list([]) -> {nil, 0};
-list([H | T]) -> {cons, 0, H, list(T)}.
+list([]) -> {nil, ?LN};
+list([H | T]) -> {cons, ?LN, H, list(T)}.
 
-string(S) -> {string, 0, S}.
+string(S) -> {string, ?LN, S}.
 
-args(Arity) -> [{var, 0, arg(N)} || N <- lists:seq(1, Arity)].
+args(Arity) -> [{var, ?LN, arg(N)} || N <- lists:seq(1, Arity)].
 
 arg(N) -> binary_to_atom(<<"A", (integer_to_binary(N))/binary>>).
 
@@ -494,8 +492,8 @@ cover_file(Mod) ->
 forms_mod_funs(Mod, Fs) ->
     case compile_functions(Fs, [], []) of
         {ok, Exported, Funcs} ->
-            {ok, [{attribute, 0, module, Mod},
-                  {attribute, 0, export, Exported} | Funcs]};
+            {ok, [{attribute, ?LN, module, Mod},
+                  {attribute, ?LN, export, Exported} | Funcs]};
         Error -> Error
     end.
 
